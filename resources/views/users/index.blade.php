@@ -171,6 +171,8 @@
     .um-row span { color:#8b93a7; flex-shrink:0; }
     .um-row b { text-align:right; font-weight:600; overflow-wrap:anywhere; }
     .um-actions { display:flex; gap:10px; padding:8px 20px 0; }
+    .um-actions > * { flex:1 1 0; min-width:0; }
+    .um-actions .btn { width:100%; min-width:0; white-space:normal; }
     .um-form { padding:6px 20px 0; }
     tr.user-row td:first-child { cursor:pointer; }
 </style>
