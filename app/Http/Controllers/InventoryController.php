@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Product;
 use App\Models\RawMaterial;
+use App\Models\StockMovement;
 use App\Support\Pos;
 use Illuminate\Http\Request;
 
@@ -48,6 +49,7 @@ class InventoryController extends Controller
         $data = $request->validate(['qty' => 'required|integer|min:1|max:10000']);
 
         $product->increment('stock', $data['qty']);
+        StockMovement::record($product, 'in', $data['qty'], 'Stock In');
         Pos::log(null, 'in_stock', $product->name.' (+'.$data['qty'].' pcs)');
 
         return back()->with('success', "Stock In: {$product->name} +{$data['qty']} pcs.");
@@ -66,6 +68,12 @@ class InventoryController extends Controller
         }
 
         $product->decrement('stock', $data['qty']);
+        StockMovement::record(
+            $product,
+            'out',
+            $data['qty'],
+            filled($data['reason'] ?? null) ? $data['reason'] : 'Stock Out'
+        );
         Pos::log(null, 'out_stock', $product->name.' (-'.$data['qty'].' pcs)'.(filled($data['reason'] ?? null) ? ' — '.$data['reason'] : ''));
 
         return back()->with('success', "Stock Out: {$product->name} -{$data['qty']} pcs.");

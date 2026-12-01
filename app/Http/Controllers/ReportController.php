@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Support\Pos;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class ReportController extends Controller
 {
@@ -28,10 +29,11 @@ class ReportController extends Controller
         }
 
         $daily = $this->dailyData($from, $to, $cashierId);
+        $sheet = $this->stockSheet($from, $to);
 
         if (! $isAdmin) {
             // No weekly totals, cashier comparison, best sellers or inventory value for cashiers.
-            return view('reports.index', compact('from', 'to', 'daily', 'isAdmin', 'cashierId', 'scopeName', 'cashierList'));
+            return view('reports.index', compact('from', 'to', 'daily', 'sheet', 'isAdmin', 'cashierId', 'scopeName', 'cashierList'));
         }
 
         $weekFrom = Carbon::today()->subDays(6);
@@ -84,24 +86,49 @@ class ReportController extends Controller
         return view('reports.index', compact(
             'days', 'maxSales', 'totalSales', 'totalOrders', 'avgSale',
             'totalRefunds', 'bestSellers', 'maxQty', 'cashiers', 'inventoryValue',
-            'from', 'to', 'daily', 'isAdmin', 'cashierId', 'scopeName', 'cashierList'
+            'from', 'to', 'daily', 'sheet', 'isAdmin', 'cashierId', 'scopeName', 'cashierList'
         ));
     }
 
     public function export(Request $request)
     {
         [$from, $to] = $this->resolveRange($request);
-        $d = $this->dailyData($from, $to);
+        $cashierId = $request->filled('cashier') ? (int) $request->input('cashier') : null;
+        if ($cashierId && ! User::whereKey($cashierId)->exists()) {
+            $cashierId = null;
+        }
+        $d = $this->dailyData($from, $to, $cashierId);
         $single = $from->isSameDay($to);
         $filename = ($single ? 'daily-report-'.$from->format('Y-m-d') : 'sales-report-'.$from->format('Y-m-d').'_to_'.$to->format('Y-m-d')).'.csv';
+        $sheet = $this->stockSheet($from, $to);
 
-        return response()->streamDownload(function () use ($from, $to, $single, $d) {
+        return response()->streamDownload(function () use ($from, $to, $single, $d, $sheet) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
 
             fputcsv($out, [Setting::get('shop_name', 'Five Star Chicken Shop').' - '.($single ? 'Daily Sales Report' : 'Sales Report')]);
             fputcsv($out, [$single ? 'Date' : 'Period', $single ? $from->format('l, F j, Y') : $from->format('F j, Y').' to '.$to->format('F j, Y')]);
             fputcsv($out, ['Generated', Carbon::now()->format('M j, Y g:i A').' by '.(auth()->user()->name ?? '—')]);
+            fputcsv($out, []);
+
+            fputcsv($out, ['PRODUCT', 'BEG', 'END', 'GCASH/CARD', 'SOLD QTY', 'SRP', 'SALES AMT', 'PAHABOL (STOCK IN)', 'STOCK OUT', 'NOTES']);
+            foreach ($sheet['rows'] as $row) {
+                if ($row['type'] === 'category') {
+                    fputcsv($out, array_merge([$row['name']], array_fill(0, 9, '')));
+                    continue;
+                }
+
+                fputcsv($out, [
+                    $row['name'], $row['beg'], $row['end'], $row['nonCashIn'], $row['soldQty'],
+                    number_format($row['srp'], 2, '.', ''), number_format($row['salesAmt'], 2, '.', ''),
+                    $row['stockIn'], $row['stockOut'], '',
+                ]);
+            }
+            fputcsv($out, [
+                'TOTAL', '', '', $sheet['totals']['nonCashIn'], $sheet['totals']['soldQty'], '',
+                number_format($sheet['totals']['salesAmt'], 2, '.', ''),
+                $sheet['totals']['stockIn'], $sheet['totals']['stockOut'], '',
+            ]);
             fputcsv($out, []);
 
             fputcsv($out, ['SUMMARY']);
@@ -119,13 +146,6 @@ class ReportController extends Controller
             }
             fputcsv($out, []);
 
-            fputcsv($out, ['ITEMS SOLD']);
-            fputcsv($out, ['Product', 'Qty', 'Revenue']);
-            foreach ($d['itemsSold'] as $i) {
-                fputcsv($out, [$i['name'], $i['qty'], number_format($i['revenue'], 2, '.', '')]);
-            }
-            fputcsv($out, []);
-
             fputcsv($out, ['TRANSACTIONS']);
             fputcsv($out, ['TXN ID', 'Order ID', $single ? 'Time' : 'Date & Time', 'Customer', 'Items', 'Total', 'Payment', 'Ref No.', 'Cashier', 'Status']);
             foreach ($d['orders'] as $o) {
@@ -137,6 +157,122 @@ class ReportController extends Controller
             }
             fclose($out);
         }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function stockSheet(Carbon $from, Carbon $to): array
+    {
+        $start = $from->copy()->startOfDay();
+        $end = $to->copy()->endOfDay();
+
+        $sales = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->whereIn('orders.status', ['completed', 'pending'])
+            ->where('orders.created_at', '>=', $start)
+            ->select('order_items.product_id')
+            ->selectRaw('SUM(CASE WHEN orders.created_at <= ? THEN order_items.qty ELSE 0 END) AS sold_in', [$end])
+            ->selectRaw('SUM(CASE WHEN orders.created_at > ? THEN order_items.qty ELSE 0 END) AS sold_after', [$end])
+            ->selectRaw("SUM(CASE WHEN orders.created_at <= ? AND orders.payment_method IN ('gcash', 'card') THEN order_items.qty ELSE 0 END) AS non_cash_in", [$end])
+            ->selectRaw('SUM(CASE WHEN orders.created_at <= ? THEN order_items.total ELSE 0 END) AS sales_amt', [$end])
+            ->groupBy('order_items.product_id')
+            ->get()
+            ->keyBy(fn ($row) => (string) $row->product_id);
+
+        $movements = DB::table('stock_movements')
+            ->where('created_at', '>=', $start)
+            ->select('product_id')
+            ->selectRaw("SUM(CASE WHEN type = 'in' AND created_at <= ? THEN qty ELSE 0 END) AS in_in", [$end])
+            ->selectRaw("SUM(CASE WHEN type = 'out' AND created_at <= ? THEN qty ELSE 0 END) AS out_in", [$end])
+            ->selectRaw("SUM(CASE WHEN type = 'in' AND created_at > ? THEN qty ELSE 0 END) AS in_after", [$end])
+            ->selectRaw("SUM(CASE WHEN type = 'out' AND created_at > ? THEN qty ELSE 0 END) AS out_after", [$end])
+            ->groupBy('product_id')
+            ->get()
+            ->keyBy('product_id');
+
+        $grouped = [];
+        $totals = ['nonCashIn' => 0, 'soldQty' => 0, 'salesAmt' => 0.0, 'stockIn' => 0, 'stockOut' => 0];
+
+        foreach (Product::orderBy('category')->orderBy('name')->get() as $product) {
+            $key = (string) $product->id;
+            $sold = $sales->get($key);
+            $movement = $movements->get($product->id);
+            $soldIn = (int) ($sold->sold_in ?? 0);
+            $soldAfter = (int) ($sold->sold_after ?? 0);
+            $stockIn = (int) ($movement->in_in ?? 0);
+            $stockOut = (int) ($movement->out_in ?? 0);
+            $inAfter = (int) ($movement->in_after ?? 0);
+            $outAfter = (int) ($movement->out_after ?? 0);
+            $endStock = (int) $product->stock - $inAfter + $outAfter + $soldAfter;
+            $begStock = $endStock - $stockIn + $stockOut + $soldIn;
+            $nonCashIn = (int) ($sold->non_cash_in ?? 0);
+            $salesAmt = (float) ($sold->sales_amt ?? 0);
+            $category = trim((string) $product->category) ?: 'Uncategorized';
+
+            $grouped[$category][] = [
+                'type' => 'product',
+                'name' => $product->name,
+                'beg' => $begStock,
+                'end' => $endStock,
+                'nonCashIn' => $nonCashIn,
+                'soldQty' => $soldIn,
+                'srp' => (float) $product->price,
+                'salesAmt' => $salesAmt,
+                'stockIn' => $stockIn,
+                'stockOut' => $stockOut,
+                'notes' => '',
+            ];
+
+            $totals['nonCashIn'] += $nonCashIn;
+            $totals['soldQty'] += $soldIn;
+            $totals['salesAmt'] += $salesAmt;
+            $totals['stockIn'] += $stockIn;
+            $totals['stockOut'] += $stockOut;
+        }
+
+        $orphanSales = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->whereNull('order_items.product_id')
+            ->whereIn('orders.status', ['completed', 'pending'])
+            ->whereBetween('orders.created_at', [$start, $end])
+            ->select('order_items.product_name')
+            ->selectRaw('SUM(order_items.qty) AS sold_qty')
+            ->selectRaw("SUM(CASE WHEN orders.payment_method IN ('gcash', 'card') THEN order_items.qty ELSE 0 END) AS non_cash_in")
+            ->selectRaw('SUM(order_items.total) AS sales_amt')
+            ->selectRaw('MAX(order_items.unit_price) AS srp')
+            ->groupBy('order_items.product_name')
+            ->orderBy('order_items.product_name')
+            ->get();
+
+        foreach ($orphanSales as $sold) {
+            $category = 'Uncategorized';
+            $grouped[$category][] = [
+                'type' => 'product',
+                'name' => $sold->product_name,
+                'beg' => (int) $sold->sold_qty,
+                'end' => 0,
+                'nonCashIn' => (int) $sold->non_cash_in,
+                'soldQty' => (int) $sold->sold_qty,
+                'srp' => (float) $sold->srp,
+                'salesAmt' => (float) $sold->sales_amt,
+                'stockIn' => 0,
+                'stockOut' => 0,
+                'notes' => '',
+            ];
+            $totals['nonCashIn'] += (int) $sold->non_cash_in;
+            $totals['soldQty'] += (int) $sold->sold_qty;
+            $totals['salesAmt'] += (float) $sold->sales_amt;
+        }
+
+        ksort($grouped, SORT_NATURAL | SORT_FLAG_CASE);
+        $rows = [];
+        foreach ($grouped as $category => $products) {
+            usort($products, fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
+            $rows[] = ['type' => 'category', 'name' => $category];
+            array_push($rows, ...$products);
+        }
+
+        $totals['salesAmt'] = round($totals['salesAmt'], 2);
+
+        return ['rows' => $rows, 'totals' => $totals];
     }
 
     /**

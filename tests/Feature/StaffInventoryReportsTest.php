@@ -6,6 +6,7 @@ use App\Models\ActivityLog;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\RawMaterial;
+use App\Models\StockMovement;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -158,6 +159,127 @@ class StaffInventoryReportsTest extends TestCase
 
         $this->assertSame('Restocked by: Admin (Administrator)', ActivityLog::where('type', 'in_stock')->first()->actorLine());
         $this->get('/logs')->assertOk()->assertSee('Restocked by: Admin (Administrator)');
+    }
+
+    public function test_product_stock_edits_are_recorded_as_manual_movements(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $product = $this->product(['stock' => 5]);
+
+        $this->actingAs($admin)->put("/products/{$product->id}", [
+            'name' => $product->name,
+            'category' => $product->category,
+            'price' => $product->price,
+            'stock' => 8,
+        ])->assertSessionHasNoErrors();
+
+        $this->put("/products/{$product->id}", [
+            'name' => $product->name,
+            'category' => $product->category,
+            'price' => $product->price,
+            'stock' => 6,
+        ])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('stock_movements', [
+            'product_id' => $product->id,
+            'user_id' => $admin->id,
+            'type' => 'in',
+            'qty' => 3,
+            'reason' => 'Edited in Products',
+        ]);
+        $this->assertDatabaseHas('stock_movements', [
+            'product_id' => $product->id,
+            'user_id' => $admin->id,
+            'type' => 'out',
+            'qty' => 2,
+            'reason' => 'Edited in Products',
+        ]);
+    }
+
+    public function test_daily_report_stock_sheet_reconciles_sales_and_manual_stock_changes(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $product = $this->product(['stock' => 50, 'price' => 100]);
+
+        $this->actingAs($admin)
+            ->post("/inventory/{$product->id}/restock", ['qty' => 10])
+            ->assertSessionHas('success');
+
+        $this->post('/pos', [
+            'items' => [['product_id' => $product->id, 'qty' => 5]],
+            'payment_method' => 'cash',
+        ])->assertSessionHasNoErrors();
+
+        $this->post('/pos', [
+            'items' => [['product_id' => $product->id, 'qty' => 3]],
+            'payment_method' => 'gcash',
+            'ref_no' => 'GC-123',
+        ])->assertSessionHasNoErrors();
+
+        $this->post("/inventory/{$product->id}/stock-out", ['qty' => 2])
+            ->assertSessionHas('success');
+
+        $response = $this->get('/reports')->assertOk();
+        $rows = collect($response->viewData('sheet')['rows']);
+        $row = $rows->first(fn ($item) => $item['type'] === 'product' && $item['name'] === $product->name);
+
+        $this->assertNotNull($row);
+        $this->assertSame(50, $row['beg']);
+        $this->assertSame(50, $row['end']);
+        $this->assertSame(3, $row['nonCashIn']);
+        $this->assertSame(8, $row['soldQty']);
+        $this->assertSame(10, $row['stockIn']);
+        $this->assertSame(2, $row['stockOut']);
+        $this->assertEquals($row['beg'] + $row['stockIn'] - $row['soldQty'] - $row['stockOut'], $row['end']);
+        $this->assertSame(2, StockMovement::count());
+        $this->assertDatabaseHas('stock_movements', [
+            'product_id' => $product->id, 'type' => 'in', 'qty' => 10, 'reason' => 'Stock In',
+        ]);
+        $this->assertDatabaseHas('stock_movements', [
+            'product_id' => $product->id, 'type' => 'out', 'qty' => 2, 'reason' => 'Stock Out',
+        ]);
+
+        $csv = $this->get('/reports/export')->assertOk()->streamedContent();
+        $csvRows = array_map(
+            fn ($line) => str_getcsv($line),
+            array_filter(explode("\n", substr($csv, 3)), fn ($line) => $line !== '')
+        );
+        $sheetHeader = ['PRODUCT', 'BEG', 'END', 'GCASH/CARD', 'SOLD QTY', 'SRP', 'SALES AMT', 'PAHABOL (STOCK IN)', 'STOCK OUT', 'NOTES'];
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $csv);
+        $headerIndex = array_search($sheetHeader, $csvRows, true);
+        $summaryIndex = array_search(['SUMMARY'], $csvRows, true);
+        $this->assertNotFalse($headerIndex);
+        $this->assertNotFalse($summaryIndex);
+        $this->assertLessThan($summaryIndex, $headerIndex);
+        $this->assertContains(['Chicken', '', '', '', '', '', '', '', '', ''], $csvRows);
+        $this->assertContains(['TOTAL', '', '', '3', '8', '', '800.00', '10', '2', ''], $csvRows);
+        $this->assertStringNotContainsString('ITEMS SOLD', $csv);
+    }
+
+    public function test_stock_sheet_remains_shop_wide_when_report_is_filtered_to_one_cashier(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $cashier = User::factory()->cashier()->create();
+        $otherCashier = User::factory()->cashier()->create();
+        $product = $this->product(['stock' => 50]);
+
+        $cashierSale = $this->sale($cashier, ['total' => 50, 'payment_method' => 'cash']);
+        $cashierSale->items()->create([
+            'product_id' => $product->id, 'product_name' => $product->name, 'qty' => 2, 'unit_price' => 25, 'total' => 50,
+        ]);
+        $otherSale = $this->sale($otherCashier, ['total' => 75, 'payment_method' => 'gcash']);
+        $otherSale->items()->create([
+            'product_id' => $product->id, 'product_name' => $product->name, 'qty' => 3, 'unit_price' => 25, 'total' => 75,
+        ]);
+
+        $response = $this->actingAs($admin)->get('/reports?cashier='.$cashier->id)->assertOk();
+        $row = collect($response->viewData('sheet')['rows'])
+            ->first(fn ($item) => $item['type'] === 'product' && $item['name'] === $product->name);
+
+        $this->assertEquals(50, $response->viewData('daily')['grossSales']);
+        $this->assertSame(5, $row['soldQty']);
+        $this->assertSame(3, $row['nonCashIn']);
+        $this->assertEquals(125, $row['salesAmt']);
     }
 
     public function test_cashier_cannot_change_stock(): void

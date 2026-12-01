@@ -5,7 +5,26 @@
 @section('content')
 <style media="print">
     .topbar { display: none !important; }
-    @page { margin: 14mm; }
+    @page { size: A4 landscape; margin: 10mm; }
+</style>
+<style>
+    .stock-table { width:100%; table-layout:fixed; border-collapse:collapse; color:#000; }
+    .stock-table th, .stock-table td { border:1px solid #222; padding:4px 5px; font-size:9px; line-height:1.2; }
+    .stock-table th { text-align:center; font-weight:700; }
+    .stock-table td { text-align:right; }
+    .stock-table td:first-child, .stock-table th:first-child { text-align:left; }
+    .stock-table .sheet-category th { background:#eee; text-align:left; }
+    .stock-table tfoot td { font-weight:800; border-top:1.5px solid #000; }
+    .sheet-summary { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 18px; margin-top:10px; font-size:10px; }
+    .sheet-summary b { white-space:nowrap; }
+    .report-sheet { background:#fff; color:#000; }
+    @media print {
+        .stock-table thead { display:table-header-group; }
+        .stock-table tfoot { display:table-footer-group; }
+        .stock-table tr { break-inside:avoid; }
+        .stock-table th, .stock-table td { padding:3px 4px; font-size:8px; }
+        .sheet-summary { font-size:9px; }
+    }
 </style>
 
 @php
@@ -36,7 +55,7 @@
     </form>
     <div class="report-actions">
         @if ($isAdmin)
-            <a href="{{ route('reports.export', array_filter(['from' => $from->format('Y-m-d'), 'to' => $to->format('Y-m-d')])) }}" class="btn btn-outline"><x-icon name="export"/> CSV</a>
+            <a href="{{ route('reports.export', array_filter(['from' => $from->format('Y-m-d'), 'to' => $to->format('Y-m-d'), 'cashier' => $cashierId])) }}" class="btn btn-outline"><x-icon name="export"/> CSV</a>
         @endif
         <button type="button" id="btn-png" class="btn btn-outline"><x-icon name="export"/> Save PNG</button>
         <button type="button" id="btn-pdf" class="btn btn-outline"><x-icon name="export"/> Save PDF</button>
@@ -44,13 +63,7 @@
     </div>
 </div>
 
-<div class="report-sheet">
-    <div class="print-only print-header">
-        <div class="shop">{{ \App\Models\Setting::get('shop_name', 'Five Star Chicken Shop') }}</div>
-        <div class="title">{{ $reportTitle }}</div>
-        <div class="meta">{{ $periodLabel }} · {{ $scopeName ? 'Cashier: '.$scopeName : 'All cashiers' }} · Printed {{ now()->format('M j, Y g:i A') }}</div>
-    </div>
-
+<div class="no-print">
     <div class="grid-4">
         <div class="stat pink">
             <div><div class="label">Gross Sales</div><div class="value">₱{{ number_format($daily['grossSales'], 2) }}</div><div class="delta flat">completed + pending</div></div>
@@ -70,95 +83,134 @@
         </div>
     </div>
 
-    <div class="grid-2-eq" style="margin-bottom:20px;">
-        <div class="card">
-            <div class="card-head"><h2>Payment Methods</h2></div>
-            <div class="table-wrap">
-                <table class="tbl">
-                    <thead><tr><th>Method</th><th class="num">Transactions</th><th class="num">Total</th></tr></thead>
-                    <tbody>
-                        @foreach ($daily['payments'] as $p)
-                            <tr>
-                                <td>{{ $p['label'] }}</td>
-                                <td class="num">{{ $p['count'] }}</td>
-                                <td class="num">₱{{ number_format($p['total'], 2) }}</td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                    <tfoot>
-                        <tr><td>Total</td><td class="num">{{ $daily['orderCount'] }}</td><td class="num">₱{{ number_format($daily['grossSales'], 2) }}</td></tr>
-                    </tfoot>
-                </table>
-            </div>
-        </div>
-
-        <div class="card">
-            <div class="card-head"><h2>Items Sold</h2></div>
-            <div class="table-wrap">
-                <table class="tbl">
-                    <thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Revenue</th></tr></thead>
-                    <tbody>
-                        @forelse ($daily['itemsSold'] as $i)
-                            <tr>
-                                <td>{{ $i['name'] }}</td>
-                                <td class="num">{{ $i['qty'] }}</td>
-                                <td class="num">₱{{ number_format($i['revenue'], 2) }}</td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="3" class="sub">No items sold in this period.</td></tr>
-                        @endforelse
-                    </tbody>
-                    @if ($daily['itemsSold']->isNotEmpty())
-                        <tfoot>
-                            <tr><td>Total</td><td class="num">{{ $daily['itemsQty'] }}</td><td class="num">₱{{ number_format($daily['grossSales'], 2) }}</td></tr>
-                        </tfoot>
-                    @endif
-                </table>
-            </div>
-        </div>
-    </div>
-
-    <div class="card">
-        <div class="card-head">
-            <div>
-                <h2>Transactions</h2>
-                <p class="sub" style="margin:0;">{{ $periodLabel }} · {{ $daily['orders']->count() }} {{ \Illuminate\Support\Str::plural('record', $daily['orders']->count()) }}</p>
-            </div>
-        </div>
+    <div class="card" style="margin:20px 0;">
+        <div class="card-head"><h2>Payment Methods</h2></div>
         <div class="table-wrap">
-            <table class="tbl tbl-compact">
-                <thead>
-                    <tr><th>{{ $isRange ? 'Date & Time' : 'Time' }}</th><th>TXN ID</th><th>Order ID</th><th>Customer</th><th>Items</th><th>Payment</th><th>Cashier</th><th>Status</th><th class="num">Total</th></tr>
-                </thead>
+            <table class="tbl">
+                <thead><tr><th>Method</th><th class="num">Transactions</th><th class="num">Total</th></tr></thead>
                 <tbody>
-                    @forelse ($daily['orders'] as $o)
+                    @foreach ($daily['payments'] as $p)
                         <tr>
-                            <td>{{ $o->created_at->format($isRange ? 'M j, Y g:i A' : 'g:i A') }}</td>
-                            <td class="txn-id">#{{ $o->txn_code }}</td>
-                            <td>#{{ $o->order_code }}</td>
-                            <td>{{ $o->customer_name }}</td>
-                            <td class="cell-trunc">{{ $o->itemsSummary() ?: '—' }}</td>
-                            <td>{{ ucfirst($o->payment_method) }}</td>
-                            <td>{{ $o->user?->name ?? '—' }}</td>
-                            <td><span class="badge badge-{{ $o->status === 'completed' ? 'green' : ($o->status === 'pending' ? 'yellow' : 'red') }}">{{ ucfirst($o->status) }}</span></td>
-                            <td class="num">₱{{ number_format($o->total, 2) }}</td>
+                            <td>{{ $p['label'] }}</td>
+                            <td class="num">{{ $p['count'] }}</td>
+                            <td class="num">₱{{ number_format($p['total'], 2) }}</td>
                         </tr>
-                    @empty
-                        <tr><td colspan="9" class="sub">No transactions in this period.</td></tr>
-                    @endforelse
+                    @endforeach
                 </tbody>
-                @if ($daily['orders']->isNotEmpty())
-                    <tfoot>
-                        <tr><td colspan="8">Gross sales (excluding refunded / voided)</td><td class="num">₱{{ number_format($daily['grossSales'], 2) }}</td></tr>
-                    </tfoot>
-                @endif
+                <tfoot>
+                    <tr><td>Total</td><td class="num">{{ $daily['orderCount'] }}</td><td class="num">₱{{ number_format($daily['grossSales'], 2) }}</td></tr>
+                </tfoot>
             </table>
         </div>
+    </div>
+</div>
+
+<div class="report-sheet">
+    <div class="print-only print-header">
+        <div class="shop">{{ \App\Models\Setting::get('shop_name', 'Five Star Chicken Shop') }}</div>
+        <div class="title">{{ $reportTitle }}</div>
+        <div class="meta">{{ $periodLabel }} · {{ $scopeName ? 'Cashier: '.$scopeName : 'All cashiers' }} · Printed by {{ auth()->user()->name }} at {{ now()->format('M j, Y g:i A') }}</div>
+    </div>
+
+    <div class="table-wrap">
+        <table class="stock-table">
+            <colgroup>
+                <col style="width:19%"><col style="width:6%"><col style="width:6%"><col style="width:9%">
+                <col style="width:7%"><col style="width:8%"><col style="width:10%"><col style="width:13%">
+                <col style="width:8%"><col style="width:14%">
+            </colgroup>
+            <thead>
+                <tr>
+                    <th>PRODUCT</th><th>BEG</th><th>END</th><th>GCASH/CARD</th><th>SOLD QTY</th>
+                    <th>SRP</th><th>SALES AMT</th><th>PAHABOL (STOCK IN)</th><th>STOCK OUT</th><th>NOTES</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse ($sheet['rows'] as $row)
+                    @if ($row['type'] === 'category')
+                        <tr class="sheet-category"><th colspan="10">{{ $row['name'] }}</th></tr>
+                    @else
+                        <tr>
+                            <td>{{ $row['name'] }}</td>
+                            <td>{{ $row['beg'] }}</td>
+                            <td>{{ $row['end'] }}</td>
+                            <td>{{ $row['nonCashIn'] }}</td>
+                            <td>{{ $row['soldQty'] }}</td>
+                            <td>₱{{ number_format($row['srp'], 2) }}</td>
+                            <td>₱{{ number_format($row['salesAmt'], 2) }}</td>
+                            <td>{{ $row['stockIn'] }}</td>
+                            <td>{{ $row['stockOut'] }}</td>
+                            <td>&nbsp;</td>
+                        </tr>
+                    @endif
+                @empty
+                    <tr><td colspan="10" style="text-align:center;">No products found.</td></tr>
+                @endforelse
+            </tbody>
+            <tfoot>
+                <tr>
+                    <td>TOTAL</td><td></td><td></td>
+                    <td>{{ $sheet['totals']['nonCashIn'] }}</td>
+                    <td>{{ $sheet['totals']['soldQty'] }}</td>
+                    <td></td>
+                    <td>₱{{ number_format($sheet['totals']['salesAmt'], 2) }}</td>
+                    <td>{{ $sheet['totals']['stockIn'] }}</td>
+                    <td>{{ $sheet['totals']['stockOut'] }}</td>
+                    <td></td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+
+    <div class="sheet-summary">
+        <b>Gross Sales: ₱{{ number_format($daily['grossSales'], 2) }}</b>
+        @foreach (['cash' => 'Cash', 'gcash' => 'GCash', 'card' => 'Card'] as $key => $label)
+            <b>{{ $label }}: ₱{{ number_format($daily['payments'][$key]['total'] ?? 0, 2) }}</b>
+        @endforeach
+        <b>Refunded: {{ $daily['refundedCount'] }} / Voided: {{ $daily['voidedCount'] }}</b>
     </div>
 
     <div class="print-only print-signatures">
         <div><b>{{ auth()->user()->name }}{{ auth()->user()->idLabel() ? ' ('.auth()->user()->idLabel().')' : '' }}</b><span>Prepared by</span></div>
         <div><b>&nbsp;</b><span>Checked by</span></div>
+    </div>
+</div>
+
+<div class="no-print card" style="margin-top:20px;">
+    <div class="card-head">
+        <div>
+            <h2>Transactions</h2>
+            <p class="sub" style="margin:0;">{{ $periodLabel }} · {{ $daily['orders']->count() }} {{ \Illuminate\Support\Str::plural('record', $daily['orders']->count()) }}</p>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table class="tbl tbl-compact">
+            <thead>
+                <tr><th>{{ $isRange ? 'Date & Time' : 'Time' }}</th><th>TXN ID</th><th>Order ID</th><th>Customer</th><th>Items</th><th>Payment</th><th>Cashier</th><th>Status</th><th class="num">Total</th></tr>
+            </thead>
+            <tbody>
+                @forelse ($daily['orders'] as $o)
+                    <tr>
+                        <td>{{ $o->created_at->format($isRange ? 'M j, Y g:i A' : 'g:i A') }}</td>
+                        <td class="txn-id">#{{ $o->txn_code }}</td>
+                        <td>#{{ $o->order_code }}</td>
+                        <td>{{ $o->customer_name }}</td>
+                        <td class="cell-trunc">{{ $o->itemsSummary() ?: '—' }}</td>
+                        <td>{{ ucfirst($o->payment_method) }}</td>
+                        <td>{{ $o->user?->name ?? '—' }}</td>
+                        <td><span class="badge badge-{{ $o->status === 'completed' ? 'green' : ($o->status === 'pending' ? 'yellow' : 'red') }}">{{ ucfirst($o->status) }}</span></td>
+                        <td class="num">₱{{ number_format($o->total, 2) }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="9" class="sub">No transactions in this period.</td></tr>
+                @endforelse
+            </tbody>
+            @if ($daily['orders']->isNotEmpty())
+                <tfoot>
+                    <tr><td colspan="8">Gross sales (excluding refunded / voided)</td><td class="num">₱{{ number_format($daily['grossSales'], 2) }}</td></tr>
+                </tfoot>
+            @endif
+        </table>
     </div>
 </div>
 
@@ -317,8 +369,8 @@
 
     btns.pdf.addEventListener('click', function () {
         run('pdf', function (canvas) {
-            var pdf = new window.jspdf.jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
-            var margin = 10, imgW = 210 - margin * 2, usableH = 297 - margin * 2;
+            var pdf = new window.jspdf.jsPDF({ orientation: 'l', unit: 'mm', format: 'a4' });
+            var margin = 10, imgW = 297 - margin * 2, usableH = 210 - margin * 2;
             var pxPerMm = canvas.width / imgW;
             var sliceH = Math.floor(usableH * pxPerMm);
             var y = 0, page = 0;
@@ -344,7 +396,7 @@
             document.body.appendChild(f);
             var d = f.contentWindow.document;
             d.open();
-            d.write('<html><head><style>@page{margin:10mm}body{margin:0}img{width:100%;display:block}</style></head><body><img src="' + canvas.toDataURL('image/png') + '"></body></html>');
+            d.write('<html><head><style>@page{size:A4 landscape;margin:10mm}body{margin:0}img{width:100%;display:block}</style></head><body><img src="' + canvas.toDataURL('image/png') + '"></body></html>');
             d.close();
             var img = d.querySelector('img');
             var go = function () {

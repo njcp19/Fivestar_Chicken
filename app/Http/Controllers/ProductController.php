@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Models\StockMovement;
 use App\Support\Pos;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -56,7 +57,16 @@ class ProductController extends Controller
             $data['image'] = $this->storeImage($request);
         }
 
+        $stockDifference = (int) $data['stock'] - (int) $product->stock;
         $product->update($data);
+        if ($stockDifference !== 0) {
+            StockMovement::record(
+                $product,
+                $stockDifference > 0 ? 'in' : 'out',
+                abs($stockDifference),
+                'Edited in Products'
+            );
+        }
         Pos::log(null, 'product', 'Updated product '.$product->name);
 
         return back()->with('success', "Product \"{$product->name}\" updated.");
