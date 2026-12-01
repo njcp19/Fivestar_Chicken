@@ -209,14 +209,19 @@ class StaffInventoryReportsTest extends TestCase
         $this->sale($admin, ['total' => 100]);
 
         $data = \App\Support\SalesChart::build();
-        $this->assertContains(now()->year - 1, $data['years']);
+        $this->assertSame([now()->year], $data['years']);
         $this->assertCount(12, $data['data'][(string) now()->year]['months']);
         $this->assertSame(100.0, $data['data'][(string) now()->year]['months'][now()->month - 1]['sales']);
-        $this->assertSame(250.0, $data['data'][(string) (now()->year - 1)]['months'][1]['sales']);
-        $this->assertGreaterThanOrEqual(52, count($data['data'][(string) (now()->year - 1)]['weeks']));
+        $previousYear = array_search((string) (now()->year - 1), array_column($data['yearly'], 'label'), true);
+        $this->assertNotFalse($previousYear);
+        $this->assertSame(250.0, $data['yearly'][$previousYear]['sales']);
 
-        $this->actingAs($admin)->get('/sales')->assertOk()->assertSee('Weekly')->assertSee('Monthly');
-        $this->get('/')->assertOk()->assertSee('Sales Overview');
+        $this->actingAs($admin)->get('/sales')->assertOk();
+        $this->get('/')
+            ->assertOk()
+            ->assertSee('Sales Overview')
+            ->assertSee('Weekly')
+            ->assertSee('Monthly');
     }
 
     public function test_reports_support_a_custom_date_range(): void

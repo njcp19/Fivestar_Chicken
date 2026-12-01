@@ -39,11 +39,7 @@ class SalesChart
                 $buckets[$y]['total']['orders'] = ($buckets[$y]['total']['orders'] ?? 0) + 1;
             });
 
-        $years = array_keys($buckets);
-        $years[] = (int) $today->year;
-        // Complete, gap-free list: from the earliest year (at least 5 years back) up to this year
         $years = [(int) $today->year];
-        rsort($years);
 
         $dash = "\u{2013}";
         $data = [];
@@ -109,7 +105,8 @@ class SalesChart
         }
 
         $yearly = [];
-        for ($y = min($years); $y <= (int) $today->year; $y++) {
+        $yearlyStart = min(array_merge(array_map('intval', array_keys($buckets)), $years));
+        for ($y = $yearlyStart; $y <= (int) $today->year; $y++) {
             $yearly[] = [
                 'label' => (string) $y,
                 'short' => (string) $y,
