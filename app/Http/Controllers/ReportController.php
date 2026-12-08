@@ -21,7 +21,7 @@ class ReportController extends Controller
         [$from, $to] = $this->resolveRange($request);
 
         // Cashiers are always locked to their own sales. Admins see everyone, or one cashier via ?cashier=ID.
-        $cashierList = $isAdmin ? User::orderBy('name')->get(['id', 'name', 'cashier_id']) : collect();
+        $cashierList = $isAdmin ? User::orderBy('name')->get(['id', 'name', 'role', 'cashier_id']) : collect();
         $cashierId = $isAdmin ? ($request->filled('cashier') ? (int) $request->input('cashier') : null) : $user->id;
         $scopeName = $cashierId ? User::find($cashierId)?->name : null;
         if ($cashierId && ! $scopeName) {
@@ -147,7 +147,7 @@ class ReportController extends Controller
             fputcsv($out, []);
 
             fputcsv($out, ['TRANSACTIONS']);
-            fputcsv($out, ['TXN ID', 'Order ID', $single ? 'Time' : 'Date & Time', 'Customer', 'Items', 'Total', 'Payment', 'Ref No.', 'Cashier', 'Status']);
+            fputcsv($out, ['TXN ID', 'Order ID', $single ? 'Time' : 'Date & Time', 'Customer', 'Items', 'Total', 'Payment', 'Ref No.', 'Processed By', 'Status']);
             foreach ($d['orders'] as $o) {
                 fputcsv($out, [
                     '#'.$o->txn_code, '#'.$o->order_code, $o->created_at->format($single ? 'g:i A' : 'M j, Y g:i A'),

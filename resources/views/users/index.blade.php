@@ -31,10 +31,11 @@
 
         <div class="table-wrap">
             <table class="tbl">
-                <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th>Status</th><th>Joined</th><th></th></tr></thead>
+                <thead><tr><th style="width:56px;">No.</th><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th>Status</th><th>Joined</th><th></th></tr></thead>
                 <tbody>
                     @forelse ($users as $u)
                         <tr class="user-row">
+                            <td><b style="color:var(--muted);">{{ method_exists($users, 'firstItem') ? $users->firstItem() + $loop->index : $loop->iteration }}</b></td>
                             <td>
                                 <div style="display:flex; align-items:center; gap:10px;">
                                     @if ($u->avatarUrl())
@@ -68,7 +69,7 @@
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="7" class="sub">No staff yet. Cashiers register at the Register page, then show up here.</td></tr>
+                        <tr><td colspan="8" class="sub">No staff yet. Cashiers register at the Register page, then show up here.</td></tr>
                     @endforelse
                 </tbody>
             </table>

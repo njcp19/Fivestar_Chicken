@@ -40,11 +40,11 @@
         <label class="field-label" for="report-to" style="margin:0;">End Date</label>
         <input type="date" id="report-to" name="to" value="{{ $to->format('Y-m-d') }}" max="{{ now()->format('Y-m-d') }}" class="input" required>
         @if ($isAdmin)
-            <label class="field-label" for="report-cashier" style="margin:0 0 0 12px;">Cashier</label>
+            <label class="field-label" for="report-cashier" style="margin:0 0 0 12px;">Processed by</label>
             <select id="report-cashier" name="cashier" class="input" onchange="this.form.submit()">
-                <option value="">All cashiers</option>
+                <option value="">All staff</option>
                 @foreach ($cashierList as $c)
-                    <option value="{{ $c->id }}" @selected($cashierId === $c->id)>{{ $c->idLabel() ? $c->idLabel().' — ' : '' }}{{ $c->name }}</option>
+                    <option value="{{ $c->id }}" @selected($cashierId === $c->id)>{{ $c->cashier_id ? $c->cashier_id.' — ' : '' }}{{ $c->name }} ({{ ucfirst($c->role) }})</option>
                 @endforeach
             </select>
         @endif
@@ -109,7 +109,7 @@
     <div class="print-only print-header">
         <div class="shop">{{ \App\Models\Setting::get('shop_name', 'Five Star Chicken Shop') }}</div>
         <div class="title">{{ $reportTitle }}</div>
-        <div class="meta">{{ $periodLabel }} · {{ $scopeName ? 'Cashier: '.$scopeName : 'All cashiers' }} · Printed by {{ auth()->user()->name }} at {{ now()->format('M j, Y g:i A') }}</div>
+        <div class="meta">{{ $periodLabel }} · {{ $scopeName ? 'Processed by: '.$scopeName : 'All staff' }} · Printed by {{ auth()->user()->name }} at {{ now()->format('M j, Y g:i A') }}</div>
     </div>
 
     <div class="table-wrap">
@@ -186,7 +186,7 @@
     <div class="table-wrap">
         <table class="tbl tbl-compact">
             <thead>
-                <tr><th>{{ $isRange ? 'Date & Time' : 'Time' }}</th><th>TXN ID</th><th>Order ID</th><th>Customer</th><th>Items</th><th>Payment</th><th>Cashier</th><th>Status</th><th class="num">Total</th></tr>
+                <tr><th>{{ $isRange ? 'Date & Time' : 'Time' }}</th><th>TXN ID</th><th>Order ID</th><th>Customer</th><th>Items</th><th>Payment</th><th>Processed by</th><th>Status</th><th class="num">Total</th></tr>
             </thead>
             <tbody>
                 @forelse ($daily['orders'] as $o)
