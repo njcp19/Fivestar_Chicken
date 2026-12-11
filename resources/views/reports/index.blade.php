@@ -18,6 +18,11 @@
     .sheet-summary { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 18px; margin-top:10px; font-size:10px; }
     .sheet-summary b { white-space:nowrap; }
     .report-sheet { background:#fff; color:#000; }
+    .sheet-transactions { margin-top:14px; }
+    .sheet-section-title { font-size:11px; font-weight:800; margin:0 0 6px; }
+    .txn-table td, .txn-table th { text-align:left; }
+    .txn-table td:last-child, .txn-table th:last-child { text-align:right; }
+    .txn-table tfoot td:last-child { text-align:right; }
     @media print {
         .stock-table thead { display:table-header-group; }
         .stock-table tfoot { display:table-footer-group; }
@@ -168,6 +173,37 @@
             <b>{{ $label }}: ₱{{ number_format($daily['payments'][$key]['total'] ?? 0, 2) }}</b>
         @endforeach
         <b>Refunded: {{ $daily['refundedCount'] }} / Voided: {{ $daily['voidedCount'] }}</b>
+    </div>
+
+    <div class="print-only sheet-transactions">
+        <h3 class="sheet-section-title">Transactions · {{ $periodLabel }} · {{ $daily['orders']->count() }} {{ \Illuminate\Support\Str::plural('record', $daily['orders']->count()) }}</h3>
+        <table class="stock-table txn-table">
+            <thead>
+                <tr><th>{{ $isRange ? 'Date & Time' : 'Time' }}</th><th>TXN ID</th><th>Order ID</th><th>Customer</th><th>Items</th><th>Payment</th><th>Processed by</th><th>Status</th><th>Total</th></tr>
+            </thead>
+            <tbody>
+                @forelse ($daily['orders'] as $o)
+                    <tr>
+                        <td>{{ $o->created_at->format($isRange ? 'M j, Y g:i A' : 'g:i A') }}</td>
+                        <td>#{{ $o->txn_code }}</td>
+                        <td>#{{ $o->order_code }}</td>
+                        <td>{{ $o->customer_name }}</td>
+                        <td>{{ $o->itemsSummary() ?: '—' }}</td>
+                        <td>{{ ucfirst($o->payment_method) }}</td>
+                        <td>{{ $o->user?->name ?? '—' }}</td>
+                        <td>{{ ucfirst($o->status) }}</td>
+                        <td>₱{{ number_format($o->total, 2) }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="9" style="text-align:center;">No transactions in this period.</td></tr>
+                @endforelse
+            </tbody>
+            @if ($daily['orders']->isNotEmpty())
+                <tfoot>
+                    <tr><td colspan="8" style="text-align:left;">Gross sales (excluding refunded / voided)</td><td>₱{{ number_format($daily['grossSales'], 2) }}</td></tr>
+                </tfoot>
+            @endif
+        </table>
     </div>
 
     <div class="print-only print-signatures">
@@ -396,7 +432,7 @@
             document.body.appendChild(f);
             var d = f.contentWindow.document;
             d.open();
-            d.write('<html><head><style>@page{size:A4 landscape;margin:10mm}body{margin:0}img{width:100%;display:block}</style></head><body><img src="' + canvas.toDataURL('image/png') + '"><\/body><\/html>');
+            d.write('<html><head><style>@page{size:A4 landscape;margin:10mm}body{margin:0}img{width:100%;display:block}<\/style><\/head><body><img src="' + canvas.toDataURL('image/png') + '"><\/body><\/html>');
             d.close();
             var img = d.querySelector('img');
             var go = function () {
