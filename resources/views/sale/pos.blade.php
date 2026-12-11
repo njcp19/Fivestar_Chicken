@@ -31,7 +31,7 @@
 
         <div class="pos-products">
             @forelse ($products as $p)
-                <button type="button" class="pos-item add-to-cart" data-id="{{ $p->id }}" data-name="{{ $p->name }}" data-price="{{ $p->price }}" data-category="{{ $p->category }}" {{ $p->stock <= 0 ? 'disabled' : '' }}>
+                <button type="button" class="pos-item add-to-cart" data-id="{{ $p->id }}" data-name="{{ $p->name }}" data-price="{{ $p->price }}" data-stock="{{ $p->stock }}" data-category="{{ $p->category }}" {{ $p->stock <= 0 ? 'disabled' : '' }}>
                     <div class="thumb">
                         @if ($p->image)
                             <img src="{{ asset('storage/'.$p->image) }}" alt="{{ $p->name }}">
@@ -58,6 +58,8 @@
                 <label class="field-label" for="customer_name">Customer name <span style="color:var(--muted); font-weight:500;">(optional)</span></label>
                 <input id="customer_name" type="text" name="customer_name" placeholder="Enter customer name" maxlength="100" autocomplete="off" class="input" value="{{ old('customer_name') }}">
             </div>
+
+            <div id="stock-msg" class="alert alert-error" style="text-align:left; display:none; margin-bottom:12px;"></div>
 
             <div id="cart-list" class="cart-list">
                 <div class="cart-empty" id="cart-empty">
@@ -111,8 +113,27 @@
         var list = document.getElementById('cart-list');
         var entries = document.getElementById('cart-entries');
         var empty = document.getElementById('cart-empty');
+        var stockMsgTimer;
 
         function money(n) { return '₱' + Number(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+        function showStockMsg(name, stock) {
+            var msg = document.getElementById('stock-msg');
+            if (!msg) {
+                msg = document.createElement('div');
+                msg.id = 'stock-msg';
+                msg.className = 'alert alert-error';
+                msg.style.textAlign = 'left';
+                msg.style.marginBottom = '12px';
+                list.parentNode.insertBefore(msg, list);
+            }
+            msg.textContent = 'Only ' + stock + ' in stock for ' + name + '.';
+            msg.style.display = '';
+            clearTimeout(stockMsgTimer);
+            stockMsgTimer = setTimeout(function () {
+                msg.style.display = 'none';
+            }, 3000);
+        }
 
         function render() {
             var ids = Object.keys(cart);
@@ -139,11 +160,13 @@
             ids.forEach(function (id) {
                 var line = cart[id];
                 html += '<div class="cart-line">' +
-                    '<span class="n">' + line.name + '<br><small style="color:var(--muted); font-weight:500;">' + money(line.price) + ' each</small></span>' +
+                    '<span class="n">' + line.name + '<br><small style="color:var(--muted); font-weight:500;">' + money(line.price) + ' each' +
+                    (line.qty >= line.stock ? ' · Max: ' + line.stock : '') + '</small></span>' +
                     '<span class="qty-ctrl">' +
                     '<button type="button" onclick="changeQty(' + id + ',-1)">−</button>' +
                     '<span class="q">' + line.qty + '</span>' +
-                    '<button type="button" onclick="changeQty(' + id + ',1)">+</button>' +
+                    '<button type="button" onclick="changeQty(' + id + ',1)"' +
+                    (line.qty >= line.stock ? ' disabled style="opacity:.4; cursor:not-allowed;"' : '') + '>+</button>' +
                     '</span>' +
                     '<span class="p">' + money(line.price * line.qty) + '</span>' +
                     '</div>';
@@ -159,6 +182,10 @@
 
         window.changeQty = function (id, delta) {
             if (!cart[id]) return;
+            if (delta > 0 && cart[id].qty + delta > cart[id].stock) {
+                showStockMsg(cart[id].name, cart[id].stock);
+                return;
+            }
             cart[id].qty += delta;
             if (cart[id].qty <= 0) delete cart[id];
             render();
@@ -167,7 +194,11 @@
         document.querySelectorAll('.add-to-cart').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 var id = btn.dataset.id;
-                if (!cart[id]) cart[id] = { name: btn.dataset.name, price: parseFloat(btn.dataset.price), qty: 0 };
+                if (!cart[id]) cart[id] = { name: btn.dataset.name, price: parseFloat(btn.dataset.price), qty: 0, stock: parseInt(btn.dataset.stock, 10) };
+                if (cart[id].qty >= cart[id].stock) {
+                    showStockMsg(cart[id].name, cart[id].stock);
+                    return;
+                }
                 cart[id].qty += 1;
                 render();
             });

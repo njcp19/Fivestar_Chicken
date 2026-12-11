@@ -112,7 +112,7 @@
     <div class="table-wrap">
         <table class="tbl">
             <thead>
-                <tr><th>Stock No.</th><th>Material</th><th>Current Stock</th><th>Stock Level</th>@if ($canManage)<th>Actions</th>@endif</tr>
+                <tr><th>Stock No.</th><th>Material</th><th>Current Stock</th>@if ($canManage)<th>Actions</th>@endif</tr>
             </thead>
             <tbody>
                 @forelse ($materials as $m)
@@ -121,9 +121,6 @@
                         <td><b style="color:var(--muted);">{{ $m->stock_no ?: '—' }}</b></td>
                         <td><b>{{ $m->name }}</b></td>
                         <td>{{ $m->qty() }} {{ $m->unit }} @isset($statusBadge[$st])<span class="badge {{ $statusBadge[$st][0] }}">{{ $statusBadge[$st][1] }}</span>@endisset</td>
-                        <td style="min-width:140px;">
-                            <div class="bar {{ $statusBar[$st] }}"><span style="width: {{ max(5, $m->stockPercent()) }}%"></span></div>
-                        </td>
                         @if ($canManage)
                         <td>
                             <div style="display:flex; gap:6px; align-items:center;">
@@ -139,7 +136,7 @@
                         @endif
                     </tr>
                 @empty
-                    <tr><td colspan="{{ $canManage ? 5 : 4 }}" class="sub">No raw materials found.</td></tr>
+                    <tr><td colspan="{{ $canManage ? 4 : 3 }}" class="sub">No raw materials found.</td></tr>
                 @endforelse
             </tbody>
         </table>
