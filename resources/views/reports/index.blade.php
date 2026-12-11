@@ -396,7 +396,7 @@
             document.body.appendChild(f);
             var d = f.contentWindow.document;
             d.open();
-            d.write('<html><head><style>@page{size:A4 landscape;margin:10mm}body{margin:0}img{width:100%;display:block}</style></head><body><img src="' + canvas.toDataURL('image/png') + '"></body></html>');
+            d.write('<html><head><style>@page{size:A4 landscape;margin:10mm}body{margin:0}img{width:100%;display:block}</style></head><body><img src="' + canvas.toDataURL('image/png') + '"><\/body><\/html>');
             d.close();
             var img = d.querySelector('img');
             var go = function () {
